@@ -25,27 +25,48 @@ const UCL_PLAYLIST="https://youtu.be/AUzZRVcHmsw?si=_fYxbSqZ9czr4jka";
 
 const feed = document.getElementById("feed");
 
-async function loadPlaylist(link) {
-  const match = link.match(/list=([\w-]+)/);
-  if (!match) throw new Error("A playlist link is missing or has no list= in it.");
+async function api(path) {
+  const data = await (await fetch("https://www.googleapis.com/youtube/v3/" + path +
+    "&key=" + API_KEY.trim())).json();
+  if (data.error) throw new Error(data.error.message);
+  return data;
+}
+
+// Finds the channel behind a video link, then reads its latest 200 uploads.
+async function channelVideos(link) {
+  const match = link.match(/(?:youtu\.be\/|v=)([\w-]{11})/);
+  if (!match) throw new Error("A line needs a YouTube video link.");
+  const info = await api("videos?part=snippet&id=" + match[1]);
+  if (!info.items.length) throw new Error("A video link was not found.");
+  const uploads = "UU" + info.items[0].snippet.channelId.slice(2);
   let videos = [], page = "";
-  // Reads up to 500 videos, so the newest are found in long playlists too.
-  for (let i = 0; i < 10; i++) {
-    const url = "https://www.googleapis.com/youtube/v3/playlistItems" +
-      "?part=snippet,contentDetails&maxResults=50&playlistId=" + match[1] +
-      "&key=" + API_KEY.trim() + "&pageToken=" + page;
-    const data = await (await fetch(url)).json();
-    if (data.error) throw new Error(data.error.message);
+  for (let i = 0; i < 4; i++) {
+    const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
+      uploads + "&pageToken=" + page);
     data.items.forEach(item => {
-      const date = item.contentDetails.videoPublishedAt; // missing if private or deleted
-      if (date) videos.push({ id: item.contentDetails.videoId,
-                              title: item.snippet.title, date: date });
+      const date = item.contentDetails.videoPublishedAt;
+      if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, date: date });
     });
     page = data.nextPageToken;
     if (!page) break;
   }
-  videos.sort((a, b) => b.date.localeCompare(a.date));
-  return videos.slice(0, 15);
+  return videos;
+}
+
+// Removes videos that are blocked in Kenya or cannot play inside apps.
+async function playable(videos) {
+  const good = new Set();
+  for (let i = 0; i < videos.length; i += 50) {
+    const ids = videos.slice(i, i + 50).map(v => v.id).join(",");
+    const data = await api("videos?part=status,contentDetails&id=" + ids);
+    data.items.forEach(item => {
+      const r = item.contentDetails.regionRestriction || {};
+      const blocked = (r.blocked && r.blocked.includes("KE")) ||
+                      (r.allowed && !r.allowed.includes("KE"));
+      if (item.status.embeddable && !blocked) good.add(item.id);
+    });
+  }
+  return videos.filter(v => good.has(v.id));
 }
 
 // Only the video on screen is loaded, so the app stays fast.
@@ -68,8 +89,14 @@ const watcher = new IntersectionObserver(entries => {
 
 async function start() {
   try {
-    const lists = await Promise.all([loadPlaylist(EPL_PLAYLIST), loadPlaylist(UCL_PLAYLIST)]);
-    const all = lists.flat().sort((a, b) => b.date.localeCompare(a.date));
+    const lists = await Promise.all([channelVideos(EPL_PLAYLIST), channelVideos(UCL_PLAYLIST)]);
+    const unique = new Map(lists.flat().map(v => [v.id, v]));
+    const wanted = [...unique.values()].filter(v =>
+      /premier league|\bEPL\b|champions league|\bUCL\b/i.test(v.title) &&
+      /highlight|goals/i.test(v.title));
+    const all = (await playable(wanted))
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
+    if (!all.length) throw new Error("No playable EPL or UCL highlights found on these channels.");
     feed.innerHTML = "";
     all.forEach(v => {
       const slide = document.createElement("section");
