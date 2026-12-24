@@ -9,37 +9,54 @@
   #feed { height:100vh; overflow-y:scroll; scroll-snap-type:y mandatory; }
   section { height:100vh; scroll-snap-align:start; scroll-snap-stop:always;
             display:flex; flex-direction:column; justify-content:center; }
-  h2 { font-size:20px; margin:16px; }
+  h2 { font-size:18px; margin:16px; }
   .video { width:100%; height:56vw; max-height:60vh; background:#111; }
   iframe { width:100%; height:100%; border:0; }
   p { margin:16px; color:#3ddc84; }
 </style>
 </head>
 <body>
-<div id="feed"></div>
+<div id="feed"><p>Loading highlights...</p></div>
 <script>
-// PASTE YOUR YOUTUBE LINKS HERE. Copy one line for each new video.
-const videos = [
-  { title: "EPL highlights", link: "https://youtu.be/ierlYTMo2mQ?si=uQqVWCE4gqdqpxxm" },
-  { title: "UCL highlights", link: "https://youtu.be/KVpgXF5Etls?si=mZrNueH0phkJjWon" }
-];
+// PASTE YOUR 3 THINGS BETWEEN THE QUOTES
+const API_KEY = "PASTE_API_KEY";
+const EPL_PLAYLIST = "PASTE_EPL_PLAYLIST_LINK";
+const UCL_PLAYLIST = "PASTE_UCL_PLAYLIST_LINK";
 
 const feed = document.getElementById("feed");
 
-function videoId(link) {
-  const m = link.match(/(?:youtu\.be\/|v=|shorts\/|embed\/)([\w-]{11})/);
-  return m ? m[1] : null;
+async function loadPlaylist(link) {
+  const match = link.match(/list=([\w-]+)/);
+  if (!match) throw new Error("A playlist link is missing or has no list= in it.");
+  let videos = [], page = "";
+  // Reads up to 500 videos, so the newest are found in long playlists too.
+  for (let i = 0; i < 10; i++) {
+    const url = "https://www.googleapis.com/youtube/v3/playlistItems" +
+      "?part=snippet,contentDetails&maxResults=50&playlistId=" + match[1] +
+      "&key=" + API_KEY.trim() + "&pageToken=" + page;
+    const data = await (await fetch(url)).json();
+    if (data.error) throw new Error(data.error.message);
+    data.items.forEach(item => {
+      const date = item.contentDetails.videoPublishedAt; // missing if private or deleted
+      if (date) videos.push({ id: item.contentDetails.videoId,
+                              title: item.snippet.title, date: date });
+    });
+    page = data.nextPageToken;
+    if (!page) break;
+  }
+  videos.sort((a, b) => b.date.localeCompare(a.date));
+  return videos.slice(0, 15);
 }
 
 // Only the video on screen is loaded, so the app stays fast.
 const watcher = new IntersectionObserver(entries => {
   entries.forEach(entry => {
     const box = entry.target.querySelector(".video");
-    const id = entry.target.dataset.id;
-    if (entry.intersectionRatio >= 0.6 && id) {
+    if (entry.intersectionRatio >= 0.6) {
       if (!box.firstChild) {
         const frame = document.createElement("iframe");
-        frame.src = "https://www.youtube.com/embed/" + id + "?playsinline=1&rel=0";
+        frame.src = "https://www.youtube.com/embed/" + entry.target.dataset.id +
+                    "?playsinline=1&rel=0";
         frame.allow = "autoplay; encrypted-media; picture-in-picture";
         box.appendChild(frame);
       }
@@ -49,18 +66,25 @@ const watcher = new IntersectionObserver(entries => {
   });
 }, { threshold: [0, 0.6] });
 
-videos.forEach(v => {
-  const slide = document.createElement("section");
-  const id = videoId(v.link);
-  slide.dataset.id = id || "";
-  slide.innerHTML = "<h2></h2><div class='video'></div><p></p>";
-  slide.querySelector("h2").textContent = v.title;
-  slide.querySelector("p").textContent = id
-    ? "Swipe up here for the next video"
-    : "Add a YouTube link for this video";
-  feed.appendChild(slide);
-  watcher.observe(slide);
-});
+async function start() {
+  try {
+    const lists = await Promise.all([loadPlaylist(EPL_PLAYLIST), loadPlaylist(UCL_PLAYLIST)]);
+    const all = lists.flat().sort((a, b) => b.date.localeCompare(a.date));
+    feed.innerHTML = "";
+    all.forEach(v => {
+      const slide = document.createElement("section");
+      slide.dataset.id = v.id;
+      slide.innerHTML = "<h2></h2><div class='video'></div><p>Swipe up here for the next video</p>";
+      slide.querySelector("h2").textContent = v.title;
+      feed.appendChild(slide);
+      watcher.observe(slide);
+    });
+  } catch (error) {
+    feed.innerHTML = "<p></p>";
+    feed.firstChild.textContent = "Could not load highlights: " + error.message;
+  }
+}
+start();
 </script>
 </body>
 </html>
