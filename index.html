@@ -46,7 +46,7 @@ async function channelVideos(link) {
       uploads + "&pageToken=" + page);
     data.items.forEach(item => {
       const date = item.contentDetails.videoPublishedAt;
-      if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, date: date });
+      if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
     });
     page = data.nextPageToken;
     if (!page) break;
@@ -54,9 +54,9 @@ async function channelVideos(link) {
   return videos;
 }
 
-// Big clubs post their own Champions League highlights.
-const CLUBS = ["@realmadrid", "@FCBarcelona", "@mancity", "@arsenal",
-               "@liverpoolfc", "@PSG", "@fcbayern"];
+// English clubs post their own Champions League highlights.
+const CLUBS = ["@arsenal", "@mancity", "@liverpoolfc", "@ManUtd",
+               "@AstonVilla", "@chelseafc", "@SpursOfficial"];
 
 async function clubVideos(handle) {
   try {
@@ -68,7 +68,7 @@ async function clubVideos(handle) {
         uploads + "&pageToken=" + page);
       data.items.forEach(item => {
         const date = item.contentDetails.videoPublishedAt;
-        if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, date: date });
+        if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
       });
       page = data.nextPageToken;
       if (!page) break;
@@ -123,7 +123,7 @@ async function start() {
     const lists = await Promise.all([channelVideos(EPL_PLAYLIST), channelVideos(UCL_PLAYLIST), ...CLUBS.map(clubVideos)]);
     const unique = new Map(lists.flat().map(v => [v.id, v]));
     const wanted = [...unique.values()].filter(v =>
-      /premier league|\bEPL\b|champions league|\bUCL\b/i.test(v.title) &&
+      /premier league|\bEPL\b|champions league|\bUCL\b/i.test(v.title + " " + v.about) &&
       /highlight|goals/i.test(v.title) &&
       !/women|femen|f[eé]minin|frauen|UWCL|\bWSL\b|\bU1\d\b|youth/i.test(v.title));
     const all = (await playable(wanted))
