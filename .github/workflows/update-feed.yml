@@ -1,0 +1,127 @@
+name: Update highlights
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch highlights
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+        run: |
+          mkdir _site
+          cp index.html _site/
+          cat > update.mjs <<'SCRIPT'
+          const API_KEY = process.env.YT_API_KEY || "";
+          const EPL_LINK = "https://youtu.be/3gnCf42ouO4?si=Bo0ihtnUU0uhtnL2";
+          const UCL_LINK = "https://youtu.be/AQdsoWYLRwI";
+
+          async function api(path) {
+            const res = await fetch("https://www.googleapis.com/youtube/v3/" + path + "&key=" + API_KEY.trim(),
+              { headers: { Referer: "https://jeffkasukufc.github.io/" } });
+            const data = await res.json();
+            if (data.error) throw new Error(data.error.message);
+            return data;
+          }
+
+          async function channelVideos(link) {
+            const match = link.match(/(?:youtu\.be\/|v=)([\w-]{11})/);
+            if (!match) throw new Error("A line needs a YouTube video link.");
+            const info = await api("videos?part=snippet&id=" + match[1]);
+            if (!info.items.length) throw new Error("A video link was not found.");
+            const uploads = "UU" + info.items[0].snippet.channelId.slice(2);
+            let videos = [], page = "";
+            for (let i = 0; i < 4; i++) {
+              const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
+                uploads + "&pageToken=" + page);
+              data.items.forEach(item => {
+                const date = item.contentDetails.videoPublishedAt;
+                if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
+              });
+              page = data.nextPageToken;
+              if (!page) break;
+            }
+            return videos;
+          }
+
+          // English clubs post their own Champions League highlights.
+          const CLUBS = ["@arsenal", "@mancity", "@liverpoolfc", "@ManUtd",
+                         "@AstonVilla", "@chelseafc", "@SpursOfficial"];
+
+          async function clubVideos(handle) {
+            try {
+              const info = await api("channels?part=contentDetails&forHandle=" + encodeURIComponent(handle));
+              const uploads = info.items[0].contentDetails.relatedPlaylists.uploads;
+              let videos = [], page = "";
+              for (let i = 0; i < 2; i++) {
+                const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
+                  uploads + "&pageToken=" + page);
+                data.items.forEach(item => {
+                  const date = item.contentDetails.videoPublishedAt;
+                  if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
+                });
+                page = data.nextPageToken;
+                if (!page) break;
+              }
+              return videos;
+            } catch (e) {
+              return []; // one club failing should not stop the feed
+            }
+          }
+
+          // Removes videos that cannot play inside apps. Country blocks differ for each
+          // fan, so those are skipped by the player on the fan's own phone.
+          async function playable(videos) {
+            const good = new Set();
+            for (let i = 0; i < videos.length; i += 50) {
+              const ids = videos.slice(i, i + 50).map(v => v.id).join(",");
+              const data = await api("videos?part=status&id=" + ids);
+              data.items.forEach(item => { if (item.status.embeddable) good.add(item.id); });
+            }
+            return videos.filter(v => good.has(v.id));
+          }
+
+          const lists = await Promise.all([channelVideos(EPL_LINK), channelVideos(UCL_LINK), ...CLUBS.map(clubVideos)]);
+          const unique = new Map(lists.flat().map(v => [v.id, v]));
+          const other = /la ?liga|serie a|bundesliga|ligue 1|europa|conference league|carabao|fa cup|women|femen|UWCL|\bWSL\b|\bU1\d\b|\bU2\d\b|youth/i;
+          const isUCL = /champions league|\bUCL\b/i, isEPL = /premier league|\bEPL\b/i;
+          function competition(v) {
+            if (other.test(v.title) || !/highlight|goals/i.test(v.title)) return null;
+            if (isUCL.test(v.title)) return "UCL";
+            if (isEPL.test(v.title)) return "EPL";
+            // Title names no competition, so look at the description.
+            const ucl = isUCL.test(v.about), epl = isEPL.test(v.about);
+            if (ucl && !epl) return "UCL";
+            if (epl && !ucl) return "EPL";
+            return null;
+          }
+          const newest = (a, b) => b.date.localeCompare(a.date);
+          const good = await playable([...unique.values()].filter(v => competition(v)));
+          // Up to 15 of each, so one competition cannot crowd out the other.
+          const epl = good.filter(v => competition(v) === "EPL").sort(newest).slice(0, 15);
+          const ucl = good.filter(v => competition(v) === "UCL").sort(newest).slice(0, 15);
+          const all = [...epl, ...ucl].sort(newest);
+          if (!all.length) throw new Error("No highlights found, keeping the old list.");
+          const fs = await import("node:fs");
+          fs.writeFileSync("_site/videos.json", JSON.stringify({ epl: epl.length, ucl: ucl.length,
+            videos: all.map(v => ({ id: v.id, title: v.title })) }));
+          console.log("EPL:", epl.length, "UCL:", ucl.length);
+          SCRIPT
+          node update.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v5
