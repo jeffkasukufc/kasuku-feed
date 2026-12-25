@@ -17,6 +17,7 @@
 </head>
 <body>
 <div id="feed"><p>Loading highlights...</p></div>
+<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 // PASTE YOUR 3 THINGS BETWEEN THE QUOTES
 const API_KEY = "AIzaSyB6KF62ujlVNblZMZn0VN46jaFAo4aDlGU";
@@ -53,6 +54,31 @@ async function channelVideos(link) {
   return videos;
 }
 
+// Big clubs post their own Champions League highlights.
+const CLUBS = ["@realmadrid", "@FCBarcelona", "@mancity", "@arsenal",
+               "@liverpoolfc", "@PSG", "@fcbayern"];
+
+async function clubVideos(handle) {
+  try {
+    const info = await api("channels?part=contentDetails&forHandle=" + encodeURIComponent(handle));
+    const uploads = info.items[0].contentDetails.relatedPlaylists.uploads;
+    let videos = [], page = "";
+    for (let i = 0; i < 2; i++) {
+      const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
+        uploads + "&pageToken=" + page);
+      data.items.forEach(item => {
+        const date = item.contentDetails.videoPublishedAt;
+        if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, date: date });
+      });
+      page = data.nextPageToken;
+      if (!page) break;
+    }
+    return videos;
+  } catch (e) {
+    return []; // one club failing should not stop the feed
+  }
+}
+
 // Removes videos that are blocked in Kenya or cannot play inside apps.
 async function playable(videos) {
   const good = new Set();
@@ -77,9 +103,14 @@ const watcher = new IntersectionObserver(entries => {
       if (!box.firstChild) {
         const frame = document.createElement("iframe");
         frame.src = "https://www.youtube.com/embed/" + entry.target.dataset.id +
-                    "?playsinline=1&rel=0";
+                    "?playsinline=1&rel=0&enablejsapi=1";
         frame.allow = "autoplay; encrypted-media; picture-in-picture";
         box.appendChild(frame);
+        // If YouTube refuses to play it here, remove it from the feed.
+        const slide = entry.target;
+        if (window.YT && YT.Player) {
+          new YT.Player(frame, { events: { onError: () => slide.remove() } });
+        }
       }
     } else {
       box.innerHTML = "";
@@ -89,13 +120,14 @@ const watcher = new IntersectionObserver(entries => {
 
 async function start() {
   try {
-    const lists = await Promise.all([channelVideos(EPL_PLAYLIST), channelVideos(UCL_PLAYLIST)]);
+    const lists = await Promise.all([channelVideos(EPL_PLAYLIST), channelVideos(UCL_PLAYLIST), ...CLUBS.map(clubVideos)]);
     const unique = new Map(lists.flat().map(v => [v.id, v]));
     const wanted = [...unique.values()].filter(v =>
       /premier league|\bEPL\b|champions league|\bUCL\b/i.test(v.title) &&
-      /highlight|goals/i.test(v.title));
+      /highlight|goals/i.test(v.title) &&
+      !/women|femen|f[eé]minin|frauen|UWCL|\bWSL\b|\bU1\d\b|youth/i.test(v.title));
     const all = (await playable(wanted))
-      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
     if (!all.length) throw new Error("No playable EPL or UCL highlights found on these channels.");
     feed.innerHTML = "";
     all.forEach(v => {
