@@ -19,81 +19,7 @@
 <div id="feed"><p>Loading highlights...</p></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
-// PASTE YOUR 3 THINGS BETWEEN THE QUOTES
-const API_KEY = "AIzaSyB6KF62ujlVNblZMZn0VN46jaFAo4aDlGU";
-const EPL_PLAYLIST = "https://youtu.be/3gnCf42ouO4?si=Bo0ihtnUU0uhtnL2";
-const UCL_PLAYLIST="https://youtu.be/AQdsoWYLRwI"; 
-
 const feed = document.getElementById("feed");
-
-async function api(path) {
-  const data = await (await fetch("https://www.googleapis.com/youtube/v3/" + path +
-    "&key=" + API_KEY.trim())).json();
-  if (data.error) throw new Error(data.error.message);
-  return data;
-}
-
-// Finds the channel behind a video link, then reads its latest 200 uploads.
-async function channelVideos(link) {
-  const match = link.match(/(?:youtu\.be\/|v=)([\w-]{11})/);
-  if (!match) throw new Error("A line needs a YouTube video link.");
-  const info = await api("videos?part=snippet&id=" + match[1]);
-  if (!info.items.length) throw new Error("A video link was not found.");
-  const uploads = "UU" + info.items[0].snippet.channelId.slice(2);
-  let videos = [], page = "";
-  for (let i = 0; i < 4; i++) {
-    const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
-      uploads + "&pageToken=" + page);
-    data.items.forEach(item => {
-      const date = item.contentDetails.videoPublishedAt;
-      if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
-    });
-    page = data.nextPageToken;
-    if (!page) break;
-  }
-  return videos;
-}
-
-// English clubs post their own Champions League highlights.
-const CLUBS = ["@arsenal", "@mancity", "@liverpoolfc", "@ManUtd",
-               "@AstonVilla", "@chelseafc", "@SpursOfficial"];
-
-async function clubVideos(handle) {
-  try {
-    const info = await api("channels?part=contentDetails&forHandle=" + encodeURIComponent(handle));
-    const uploads = info.items[0].contentDetails.relatedPlaylists.uploads;
-    let videos = [], page = "";
-    for (let i = 0; i < 2; i++) {
-      const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
-        uploads + "&pageToken=" + page);
-      data.items.forEach(item => {
-        const date = item.contentDetails.videoPublishedAt;
-        if (date) videos.push({ id: item.contentDetails.videoId, title: item.snippet.title, about: item.snippet.description || "", date: date });
-      });
-      page = data.nextPageToken;
-      if (!page) break;
-    }
-    return videos;
-  } catch (e) {
-    return []; // one club failing should not stop the feed
-  }
-}
-
-// Removes videos that are blocked in Kenya or cannot play inside apps.
-async function playable(videos) {
-  const good = new Set();
-  for (let i = 0; i < videos.length; i += 50) {
-    const ids = videos.slice(i, i + 50).map(v => v.id).join(",");
-    const data = await api("videos?part=status,contentDetails&id=" + ids);
-    data.items.forEach(item => {
-      const r = item.contentDetails.regionRestriction || {};
-      const blocked = (r.blocked && r.blocked.includes("KE")) ||
-                      (r.allowed && !r.allowed.includes("KE"));
-      if (item.status.embeddable && !blocked) good.add(item.id);
-    });
-  }
-  return videos.filter(v => good.has(v.id));
-}
 
 // Only the video on screen is loaded, so the app stays fast.
 const watcher = new IntersectionObserver(entries => {
@@ -120,21 +46,17 @@ const watcher = new IntersectionObserver(entries => {
 
 async function start() {
   try {
-    const lists = await Promise.all([channelVideos(EPL_PLAYLIST), channelVideos(UCL_PLAYLIST), ...CLUBS.map(clubVideos)]);
-    const unique = new Map(lists.flat().map(v => [v.id, v]));
-    const wanted = [...unique.values()].filter(v =>
-      /premier league|\bEPL\b|champions league|\bUCL\b/i.test(v.title + " " + v.about) &&
-      /highlight|goals/i.test(v.title) &&
-      !/women|femen|f[eé]minin|frauen|UWCL|\bWSL\b|\bU1\d\b|youth/i.test(v.title));
-    const all = (await playable(wanted))
-      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
-    if (!all.length) throw new Error("No playable EPL or UCL highlights found on these channels.");
+    const res = await fetch("videos.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error("The video list is not ready yet.");
+    const data = await res.json();
     feed.innerHTML = "";
-    all.forEach(v => {
+    data.videos.forEach((v, i) => {
       const slide = document.createElement("section");
       slide.dataset.id = v.id;
       slide.innerHTML = "<h2></h2><div class='video'></div><p>Swipe up here for the next video</p>";
       slide.querySelector("h2").textContent = v.title;
+      if (i === 0) slide.querySelector("p").textContent =
+        "EPL: " + data.epl + " | UCL: " + data.ucl + ". Swipe up here for the next video";
       feed.appendChild(slide);
       watcher.observe(slide);
     });
