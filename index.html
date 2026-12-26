@@ -13,9 +13,18 @@
   .video { width:100%; height:56vw; max-height:60vh; background:#111; }
   iframe { width:100%; height:100%; border:0; }
   p { margin:16px; color:#3ddc84; }
+  #searchBtn, #searchBox { position:fixed; top:10px; z-index:5; font-size:16px;
+    border-radius:22px; border:1px solid #3ddc84; background:#111; color:#fff; padding:10px 14px; }
+  #searchBtn { right:10px; }
+  #searchBox { left:10px; width:60%; }
+  #noResult { position:fixed; top:45%; width:100%; text-align:center; margin:0; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
+<button id="searchBtn">&#128269; Search</button>
+<input id="searchBox" type="search" placeholder="Team or game week" hidden>
+<p id="noResult" hidden>No video found. Try another word.</p>
 <div id="feed"><p>Loading highlights...</p></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
@@ -53,6 +62,7 @@ async function start() {
     data.videos.forEach((v, i) => {
       const slide = document.createElement("section");
       slide.dataset.id = v.id;
+      slide.dataset.text = (v.title + " " + (v.about || "")).toLowerCase();
       slide.innerHTML = "<h2></h2><div class='video'></div><p>Swipe up here for the next video</p>";
       slide.querySelector("h2").textContent = v.title;
       if (i === 0) slide.querySelector("p").textContent =
@@ -65,6 +75,29 @@ async function start() {
     feed.firstChild.textContent = "Could not load highlights: " + error.message;
   }
 }
+const searchBtn = document.getElementById("searchBtn");
+const searchBox = document.getElementById("searchBox");
+
+function search() {
+  const words = searchBox.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let found = 0;
+  feed.querySelectorAll("section").forEach(slide => {
+    const match = words.every(w => slide.dataset.text.includes(w));
+    slide.hidden = !match;
+    if (match) found++;
+  });
+  document.getElementById("noResult").hidden = found > 0 || !words.length;
+  feed.scrollTop = 0;
+}
+
+searchBtn.onclick = () => {
+  searchBox.hidden = !searchBox.hidden;
+  if (searchBox.hidden) { searchBox.value = ""; search(); }
+  else searchBox.focus();
+  searchBtn.innerHTML = searchBox.hidden ? "&#128269; Search" : "&#10005; Close";
+};
+searchBox.oninput = search;
+
 start();
 </script>
 </body>
