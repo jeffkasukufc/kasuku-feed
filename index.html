@@ -19,12 +19,32 @@
   #searchBox { left:10px; width:60%; }
   #noResult { position:fixed; top:45%; width:100%; text-align:center; margin:0; }
   [hidden] { display:none !important; }
+  .talk { align-self:flex-start; margin:12px 16px 0; }
+  button, #sheet input { font-size:16px; border-radius:22px; border:1px solid #3ddc84; background:#111; color:#fff; padding:10px 14px; }
+  #sheet { position:fixed; left:0; right:0; bottom:0; height:70%; z-index:10; background:#111; display:flex; flex-direction:column; padding:10px; box-sizing:border-box; }
+  #list { flex:1; overflow-y:auto; overflow-wrap:anywhere; }
+  #list button { border:0; color:#999; font-size:13px; }
+  #list p { margin:10px 4px; color:#fff; }
+  #form { display:flex; flex-wrap:wrap; gap:6px; }
+  #nick { width:100%; }
+  #msg { flex:1; min-width:0; }
+  #status { margin:4px; min-height:1em; }
 </style>
 </head>
 <body>
 <button id="searchBtn">&#128269; Search</button>
 <input id="searchBox" type="search" placeholder="Team or game week" hidden>
 <p id="noResult" hidden>No video found. Try another word.</p>
+<div id="sheet" hidden>
+  <button id="closeSheet">&#10005; Close comments</button>
+  <div id="list"></div>
+  <p id="status"></p>
+  <form id="form">
+    <input id="nick" maxlength="20" placeholder="Your nickname" required>
+    <input id="msg" maxlength="500" placeholder="Say something about the match" required>
+    <button>Post</button>
+  </form>
+</div>
 <div id="feed"><p>Loading highlights...</p></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
@@ -63,7 +83,7 @@ async function start() {
       const slide = document.createElement("section");
       slide.dataset.id = v.id;
       slide.dataset.text = (v.title + " " + (v.about || "")).toLowerCase();
-      slide.innerHTML = "<h2></h2><div class='video'></div><p>Swipe up here for the next video</p>";
+      slide.innerHTML = "<h2></h2><div class='video'></div><button class='talk'>&#128172; Comments</button><p>Swipe up here for the next video</p>";
       slide.querySelector("h2").textContent = v.title;
       if (i === 0) slide.querySelector("p").textContent =
         "EPL: " + data.epl + " | UCL: " + data.ucl + ". Swipe up here for the next video";
@@ -101,14 +121,78 @@ searchBox.oninput = search;
 start();
 </script>
 
-<section id="comments" style="max-width:900px; margin:20px auto;">
-  <script src="https://utteranc.es/client.js"
-    repo="jeffkasukufc/kasuku-feed"
-    issue-term="pathname"
-    theme="github-light"
-    crossorigin="anonymous"
-    async>
-  </script>
-</section>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, push, set, onValue, query, limitToLast, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyBmY1fWOFNsRVeDE4qRu8DqOf-VvfcyErs",
+  authDomain: "kasuku-app-bd691.firebaseapp.com",
+  databaseURL: "https://kasuku-app-bd691-default-rtdb.firebaseio.com",
+  projectId: "kasuku-app-bd691",
+  appId: "1:631723466884:web:046a2b28f2a0a35769e2d1"
+});
+const auth = getAuth(app), db = getDatabase(app);
+const $ = id => document.getElementById(id);
+let video, stop;
+
+async function uid() {
+  if (!auth.currentUser) await signInAnonymously(auth);
+  return auth.currentUser.uid;
+}
+
+function show(snapshot) {
+  $("list").innerHTML = "";
+  snapshot.forEach(child => {
+    const c = child.val();
+    if (localStorage.getItem("hide-" + child.key)) return;
+    const row = document.createElement("p");
+    row.textContent = (c.name || "Fan") + ": " + c.text + " ";
+    const report = document.createElement("button");
+    report.textContent = "Report";
+    report.onclick = async () => {
+      try {
+        await set(ref(db, "reports/" + video + "/" + child.key + "/" + await uid()), true);
+        localStorage.setItem("hide-" + child.key, "1");
+        row.remove();
+        $("status").textContent = "Reported and hidden.";
+      } catch (e) { $("status").textContent = "Could not report. Try again."; }
+    };
+    row.appendChild(report);
+    $("list").appendChild(row);
+  });
+  if (!$("list").firstChild) $("list").textContent = "No comments yet. Be the first.";
+  $("list").scrollTop = $("list").scrollHeight;
+}
+
+$("feed").addEventListener("click", e => {
+  if (!e.target.classList.contains("talk")) return;
+  video = e.target.closest("section").dataset.id;
+  if (stop) stop();
+  $("list").textContent = "Loading comments...";
+  $("status").textContent = "";
+  $("sheet").hidden = false;
+  stop = onValue(query(ref(db, "comments/" + video), limitToLast(50)), show,
+    () => { $("list").textContent = "Could not load comments."; });
+});
+
+$("closeSheet").onclick = () => { $("sheet").hidden = true; if (stop) stop(); };
+$("nick").value = localStorage.getItem("nick") || "";
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("nick").value.trim(), text = $("msg").value.trim();
+  if (!name || !text) return;
+  try {
+    await set(push(ref(db, "comments/" + video)),
+      { uid: await uid(), name, text, timestamp: serverTimestamp() });
+    localStorage.setItem("nick", name);
+    $("msg").value = "";
+    $("status").textContent = "";
+  } catch (err) { $("status").textContent = "Could not post. Check your connection and try again."; }
+};
+</script>
 </body>
 </html>
