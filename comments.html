@@ -1,1 +1,36 @@
 
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Comments</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: sans-serif;
+      background: #000000;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="comments"></div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const videoId = urlParams.get('v') || 'default';
+
+    const script = document.createElement('script');
+    script.src = 'https://utteranc.es/client.js';
+    script.setAttribute('repo', 'jeffkasukukfc/kasuku-feed');
+    script.setAttribute('issue-term', videoId);
+    script.setAttribute('theme', 'github-dark');
+    script.setAttribute('crossorigin', 'anonymous');
+    script.async = true;
+
+    document.body.appendChild(script);
+  </script>
+
+</body>
+</html>
