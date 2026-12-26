@@ -44,7 +44,7 @@ jobs:
             if (!info.items.length) throw new Error("A video link was not found.");
             const uploads = "UU" + info.items[0].snippet.channelId.slice(2);
             let videos = [], page = "";
-            for (let i = 0; i < 4; i++) {
+            for (let i = 0; i < 12; i++) {
               const data = await api("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" +
                 uploads + "&pageToken=" + page);
               data.items.forEach(item => {
@@ -111,17 +111,16 @@ jobs:
           const newest = (a, b) => b.date.localeCompare(a.date);
           const good = await playable([...unique.values()].filter(v => competition(v)));
           // Up to 15 of each, so one competition cannot crowd out the other.
-          const epl = good.filter(v => competition(v) === "EPL").sort(newest).slice(0, 15);
-          const ucl = good.filter(v => competition(v) === "UCL").sort(newest).slice(0, 15);
+          const epl = good.filter(v => competition(v) === "EPL").sort(newest).slice(0, 60);
+          const ucl = good.filter(v => competition(v) === "UCL").sort(newest).slice(0, 60);
           const all = [...epl, ...ucl].sort(newest);
           if (!all.length) throw new Error("No highlights found, keeping the old list.");
           const fs = await import("node:fs");
           fs.writeFileSync("_site/videos.json", JSON.stringify({ epl: epl.length, ucl: ucl.length,
-            videos: all.map(v => ({ id: v.id, title: v.title })) }));
+            videos: all.map(v => ({ id: v.id, title: v.title, about: (v.about || "").slice(0, 600) })) }));
           console.log("EPL:", epl.length, "UCL:", ucl.length);
           SCRIPT
           node update.mjs
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
-      - uses: actions/deploy-pages@v5
