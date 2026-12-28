@@ -57,6 +57,10 @@
   #accountBtn { display:flex; align-items:center; gap:8px; }
   #searchBox:not([hidden]) ~ #accountBtn { display:none; }
   #accountBtn img { width:26px; height:26px; border-radius:50%; object-fit:cover; }
+  #list .replies .comment { margin:10px 0 0; }
+  .replies .avatar { width:28px; height:28px; font-size:14px; }
+  #list button.liked { color:#ff4d61; }
+  #replying button { font-size:13px; padding:4px 10px; margin-left:8px; }
 </style>
 </head>
 <body>
@@ -67,6 +71,7 @@
   <button id="closeSheet">&#10005; Close comments</button>
   <div id="list"></div>
   <p id="status"></p>
+  <div id="replying" hidden><span></span><button type="button" id="cancelReply">Cancel</button></div>
   <form id="form">
     <input id="nick" maxlength="20" placeholder="Your nickname" required>
     <input id="msg" maxlength="500" placeholder="Say something about the match" required>
@@ -193,7 +198,45 @@ const app = initializeApp({
 });
 const auth = getAuth(app), db = getDatabase(app);
 const $ = id => document.getElementById(id);
-let video, stop;
+let video, stop, replyTo = null, commentLikes = {};
+
+function setReply(id, name) {
+  replyTo = id;
+  $("replying").hidden = !id;
+  $("replying").firstChild.textContent = id ? "Replying to " + name : "";
+  if (id) $("msg").focus();
+}
+
+function addActions(body, key, c, who) {
+  const reply = document.createElement("button"), like = document.createElement("button");
+  reply.textContent = "Reply";
+  reply.onclick = () => setReply(c.replyTo || key, who.textContent);
+  const draw = () => {
+    const fans = commentLikes[key] || {}, mine = auth.currentUser && fans[auth.currentUser.uid];
+    like.textContent = (mine ? "\u2764\uFE0F " : "\u{1F90D} ") + Object.keys(fans).length;
+    like.classList.toggle("liked", !!mine);
+  };
+  like.onclick = async () => {
+    like.disabled = true;
+    try {
+      const me = await uid(), fans = commentLikes[key] || (commentLikes[key] = {});
+      const liked = !!fans[me];
+      await set(ref(db, "commentLikes/" + video + "/" + key + "/" + me), liked ? null : true);
+      if (liked) delete fans[me]; else fans[me] = true;
+      draw();
+    } catch (e) { $("status").textContent = "Could not save your like. Try again."; }
+    like.disabled = false;
+  };
+  draw();
+  body.append(like, reply);
+}
+
+async function loadCommentLikes(id) {
+  try {
+    const res = await fetch("https://kasuku-app-bd691-default-rtdb.firebaseio.com/commentLikes/" + id + ".json");
+    return (res.ok && await res.json()) || {};
+  } catch (e) { return {}; }
+}
 
 // Profile photos are stored as very small pictures in the database.
 const photos = new Map();
@@ -262,6 +305,8 @@ function show(snapshot) {
     said.textContent = c.text;
     body.append(who, said);
     row.append(avatar, body);
+    row.dataset.id = child.key;
+    addActions(body, child.key, c, who);
     if (c.uid) nameOf(c.uid).then(now => {
       if (!now) return;
       who.textContent = now;
@@ -291,13 +336,22 @@ function show(snapshot) {
       };
       body.appendChild(del);
     }
-    $("list").appendChild(row);
+    const parent = c.replyTo && [...$("list").children].find(x => x.dataset.id === c.replyTo);
+    if (parent) {
+      let box = parent.querySelector(".replies");
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "replies";
+        parent.querySelector(".body").appendChild(box);
+      }
+      box.appendChild(row);
+    } else $("list").appendChild(row);
   });
   if (!$("list").firstChild) $("list").textContent = "No comments yet. Be the first.";
   $("list").scrollTop = $("list").scrollHeight;
 }
 
-$("feed").addEventListener("click", e => {
+$("feed").addEventListener("click", async e => {
   if (!e.target.classList.contains("talk")) return;
   video = e.target.closest("section").dataset.id;
   if (stop) stop();
@@ -307,10 +361,16 @@ $("feed").addEventListener("click", e => {
   const slide = e.target.closest("section");
   document.body.classList.add("talking");
   slide.scrollIntoView();
+  setReply(null);
+  const opened = video, likes = await loadCommentLikes(opened);
+  if (opened !== video || $("sheet").hidden) return;
+  commentLikes = likes;
+  if (stop) stop();
   stop = onValue(query(ref(db, "comments/" + video), limitToLast(50)), show,
     () => { $("list").textContent = "Could not load comments."; });
 });
 
+$("cancelReply").onclick = () => setReply(null);
 $("closeSheet").onclick = () => { $("sheet").hidden = true; document.body.classList.remove("talking"); if (stop) stop(); };
 $("nick").value = recall("nick") || "";
 
@@ -320,7 +380,8 @@ $("form").onsubmit = async e => {
   if (!name || !text) return;
   try {
     await set(push(ref(db, "comments/" + video)),
-      { uid: await uid(), name, text, timestamp: serverTimestamp() });
+      { uid: await uid(), name, text, timestamp: serverTimestamp(), ...(replyTo ? { replyTo } : {}) });
+    setReply(null);
     if (!$("nick").hidden) remember("nick", name);
     $("msg").value = "";
     const slide = [...$("feed").querySelectorAll("section")].find(x => x.dataset.id === video);
