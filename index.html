@@ -36,7 +36,8 @@
   .talking #sheet { height:55%; }
   .actions { display:flex; align-items:center; gap:10px; margin:12px 16px 0; }
   .actions .talk { margin:0; }
-  .like.on { background:#3ddc84; color:#000; }
+  .heart { font-style:normal; }
+  .like.on { background:#e0243a; border-color:#e0243a; color:#fff; }
 </style>
 </head>
 <body>
@@ -92,7 +93,7 @@ async function start() {
       const slide = document.createElement("section");
       slide.dataset.id = v.id;
       slide.dataset.text = (v.title + " " + (v.about || "")).toLowerCase();
-      slide.innerHTML = "<h2></h2><div class='video'></div><div class='actions'><button class='like'>&#10084;&#65039; <span>0</span></button><span>&#128065; <span class='views'>0</span></span><button class='talk'>&#128172; Comments</button></div><p>Swipe up here for the next video</p>";
+      slide.innerHTML = "<h2></h2><div class='video'></div><div class='actions'><button class='like'><i class='heart'>&#129293;</i> <span>0</span></button><span>&#128065; <span class='views'>0</span></span><button class='talk'>&#128172; <span class='count'>0</span> Comments</button></div><p>Swipe up here for the next video</p>";
       slide.querySelector("h2").textContent = v.title;
       if (i === 0) slide.querySelector("p").textContent =
         "EPL: " + data.epl + " | UCL: " + data.ucl + ". Swipe up here for the next video";
@@ -211,6 +212,8 @@ $("form").onsubmit = async e => {
       { uid: await uid(), name, text, timestamp: serverTimestamp() });
     remember("nick", name);
     $("msg").value = "";
+    const slide = [...$("feed").querySelectorAll("section")].find(x => x.dataset.id === video);
+    if (slide) countComments(slide);
     $("status").textContent = "";
   } catch (err) { $("status").textContent = "Could not post. Check your connection and try again."; }
 };
@@ -227,7 +230,15 @@ async function send(changes) {
   if (!res.ok) throw new Error("Not saved");
 }
 
+async function countComments(slide) {
+  try {
+    const keys = await (await fetch(DB + "comments/" + slide.dataset.id + ".json?shallow=true")).json();
+    slide.querySelector(".count").textContent = keys ? Object.keys(keys).length : 0;
+  } catch (e) { console.log(e); }
+}
+
 async function refresh(slide) {
+  countComments(slide);
   const id = slide.dataset.id;
   try {
     const stats = await (await fetch(DB + "stats/" + id + ".json")).json() || {};
@@ -236,6 +247,7 @@ async function refresh(slide) {
     const me = await uid(), token = await auth.currentUser.getIdToken();
     const mine = await (await fetch(DB + "likers/" + id + "/" + me + ".json?auth=" + token)).json();
     slide.querySelector(".like").classList.toggle("on", mine === true);
+    slide.querySelector(".heart").textContent = mine === true ? "\u2764\uFE0F" : "\u{1F90D}";
   } catch (e) { console.log(e); }
 }
 
