@@ -29,6 +29,11 @@
   #nick { width:100%; }
   #msg { flex:1; min-width:0; }
   #status { margin:4px; min-height:1em; }
+  /* While comments are open, keep the title and video above them. */
+  .talking section { justify-content:flex-start; padding-top:56px; box-sizing:border-box; }
+  .talking .video { height:56vw; max-height:30vh; }
+  .talking h2 { margin:4px 16px; font-size:14px; }
+  .talking #sheet { height:55%; }
 </style>
 </head>
 <body>
@@ -174,11 +179,14 @@ $("feed").addEventListener("click", e => {
   $("list").textContent = "Loading comments...";
   $("status").textContent = "";
   $("sheet").hidden = false;
+  const slide = e.target.closest("section");
+  document.body.classList.add("talking");
+  slide.scrollIntoView();
   stop = onValue(query(ref(db, "comments/" + video), limitToLast(50)), show,
     () => { $("list").textContent = "Could not load comments."; });
 });
 
-$("closeSheet").onclick = () => { $("sheet").hidden = true; if (stop) stop(); };
+$("closeSheet").onclick = () => { $("sheet").hidden = true; document.body.classList.remove("talking"); if (stop) stop(); };
 $("nick").value = localStorage.getItem("nick") || "";
 
 $("form").onsubmit = async e => {
