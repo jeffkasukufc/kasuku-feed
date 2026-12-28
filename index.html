@@ -143,6 +143,15 @@ const auth = getAuth(app), db = getDatabase(app);
 const $ = id => document.getElementById(id);
 let video, stop;
 
+// Some app viewers have no phone storage, so comments must work without it.
+const memory = {};
+function recall(key) {
+  try { return localStorage.getItem(key); } catch (e) { return memory[key] || null; }
+}
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { memory[key] = value; }
+}
+
 async function uid() {
   if (!auth.currentUser) await signInAnonymously(auth);
   return auth.currentUser.uid;
@@ -152,7 +161,7 @@ function show(snapshot) {
   $("list").innerHTML = "";
   snapshot.forEach(child => {
     const c = child.val();
-    if (localStorage.getItem("hide-" + child.key)) return;
+    if (recall("hide-" + child.key)) return;
     const row = document.createElement("p");
     row.textContent = (c.name || "Fan") + ": " + c.text + " ";
     const report = document.createElement("button");
@@ -160,7 +169,7 @@ function show(snapshot) {
     report.onclick = async () => {
       try {
         await set(ref(db, "reports/" + video + "/" + child.key + "/" + await uid()), true);
-        localStorage.setItem("hide-" + child.key, "1");
+        remember("hide-" + child.key, "1");
         row.remove();
         $("status").textContent = "Reported and hidden.";
       } catch (e) { $("status").textContent = "Could not report. Try again."; }
@@ -187,7 +196,7 @@ $("feed").addEventListener("click", e => {
 });
 
 $("closeSheet").onclick = () => { $("sheet").hidden = true; document.body.classList.remove("talking"); if (stop) stop(); };
-$("nick").value = localStorage.getItem("nick") || "";
+$("nick").value = recall("nick") || "";
 
 $("form").onsubmit = async e => {
   e.preventDefault();
@@ -196,7 +205,7 @@ $("form").onsubmit = async e => {
   try {
     await set(push(ref(db, "comments/" + video)),
       { uid: await uid(), name, text, timestamp: serverTimestamp() });
-    localStorage.setItem("nick", name);
+    remember("nick", name);
     $("msg").value = "";
     $("status").textContent = "";
   } catch (err) { $("status").textContent = "Could not post. Check your connection and try again."; }
