@@ -34,6 +34,9 @@
   .talking .video { height:56vw; max-height:30vh; }
   .talking h2 { margin:4px 16px; font-size:14px; }
   .talking #sheet { height:55%; }
+  .actions { display:flex; align-items:center; gap:10px; margin:12px 16px 0; }
+  .actions .talk { margin:0; }
+  .like.on { background:#3ddc84; color:#000; }
 </style>
 </head>
 <body>
@@ -69,7 +72,8 @@ const watcher = new IntersectionObserver(entries => {
         // If YouTube refuses to play it here, remove it from the feed.
         const slide = entry.target;
         if (window.YT && YT.Player) {
-          new YT.Player(frame, { events: { onError: () => slide.remove() } });
+          new YT.Player(frame, { events: { onError: () => slide.remove(),
+            onStateChange: e => { if (e.data === 1) slide.dispatchEvent(new Event("played", { bubbles: true })); } } });
         }
       }
     } else {
@@ -88,7 +92,7 @@ async function start() {
       const slide = document.createElement("section");
       slide.dataset.id = v.id;
       slide.dataset.text = (v.title + " " + (v.about || "")).toLowerCase();
-      slide.innerHTML = "<h2></h2><div class='video'></div><button class='talk'>&#128172; Comments</button><p>Swipe up here for the next video</p>";
+      slide.innerHTML = "<h2></h2><div class='video'></div><div class='actions'><button class='like'>&#10084;&#65039; <span>0</span></button><span>&#128065; <span class='views'>0</span></span><button class='talk'>&#128172; Comments</button></div><p>Swipe up here for the next video</p>";
       slide.querySelector("h2").textContent = v.title;
       if (i === 0) slide.querySelector("p").textContent =
         "EPL: " + data.epl + " | UCL: " + data.ucl + ". Swipe up here for the next video";
@@ -210,6 +214,59 @@ $("form").onsubmit = async e => {
     $("status").textContent = "";
   } catch (err) { $("status").textContent = "Could not post. Check your connection and try again."; }
 };
+
+// Likes and views use short requests, so they do not hold a database connection open.
+const DB = "https://kasuku-app-bd691-default-rtdb.firebaseio.com/";
+const plusOne = { ".sv": { increment: 1 } }, minusOne = { ".sv": { increment: -1 } };
+const counted = new Set();
+
+async function send(changes) {
+  await uid();
+  const token = await auth.currentUser.getIdToken();
+  const res = await fetch(DB + ".json?auth=" + token, { method: "PATCH", body: JSON.stringify(changes) });
+  if (!res.ok) throw new Error("Not saved");
+}
+
+async function refresh(slide) {
+  const id = slide.dataset.id;
+  try {
+    const stats = await (await fetch(DB + "stats/" + id + ".json")).json() || {};
+    slide.querySelector(".like span").textContent = stats.likes || 0;
+    slide.querySelector(".views").textContent = stats.views || 0;
+    const me = await uid(), token = await auth.currentUser.getIdToken();
+    const mine = await (await fetch(DB + "likers/" + id + "/" + me + ".json?auth=" + token)).json();
+    slide.querySelector(".like").classList.toggle("on", mine === true);
+  } catch (e) { console.log(e); }
+}
+
+const seen = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) refresh(x.target); }),
+  { threshold: 0.6 });
+const addSlides = () => $("feed").querySelectorAll("section").forEach(x => seen.observe(x));
+new MutationObserver(addSlides).observe($("feed"), { childList: true });
+addSlides();
+
+$("feed").addEventListener("click", async e => {
+  const button = e.target.closest(".like");
+  if (!button || button.disabled) return;
+  const slide = button.closest("section"), id = slide.dataset.id;
+  const liked = button.classList.contains("on");
+  button.disabled = true;
+  try {
+    const me = await uid();
+    await send({ ["likers/" + id + "/" + me]: liked ? null : true,
+                 ["stats/" + id + "/likes"]: liked ? minusOne : plusOne });
+  } catch (err) { console.log(err); }
+  await refresh(slide);
+  button.disabled = false;
+});
+
+$("feed").addEventListener("played", async e => {
+  const slide = e.target, id = slide.dataset.id;
+  if (counted.has(id)) return;
+  counted.add(id);
+  try { await send({ ["stats/" + id + "/views"]: plusOne }); await refresh(slide); }
+  catch (err) { counted.delete(id); }
+});
 </script>
 </body>
 </html>
