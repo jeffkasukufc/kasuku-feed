@@ -54,6 +54,9 @@
   #myPhoto { width:96px; height:96px; margin:10px auto; }
   #choices { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
   #account #choices button { font-size:30px; margin:0; padding:10px 0; }
+  #accountBtn { display:flex; align-items:center; gap:8px; }
+  #searchBox:not([hidden]) ~ #accountBtn { display:none; }
+  #accountBtn img { width:26px; height:26px; border-radius:50%; object-fit:cover; }
 </style>
 </head>
 <body>
@@ -70,7 +73,7 @@
     <button>Post</button>
   </form>
 </div>
-<button id="accountBtn">&#128100; Account</button>
+<button id="accountBtn"><span id="accountIcon">&#128100;</span> Account</button>
 <div id="account" hidden>
   <button id="closeAccount">&#10005; Close</button>
   <p id="who"></p>
@@ -396,9 +399,13 @@ onAuthStateChanged(auth, showUser);
 async function showMyPhoto() {
   const user = auth.currentUser;
   $("myPhoto").textContent = "";
+  $("accountIcon").textContent = "\u{1F464}";
   if (!user || user.isAnonymous) return;
   const url = await photoOf(user.uid);
-  if (url) putPhoto($("myPhoto"), url);
+  if (url && auth.currentUser === user) {
+    putPhoto($("myPhoto"), url);
+    putPhoto($("accountIcon"), url);
+  }
 }
 
 // Draw the chosen emoji as a small picture.
