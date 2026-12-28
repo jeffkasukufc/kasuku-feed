@@ -86,6 +86,8 @@
     <button type="button" id="forgot">Forgot password</button>
   </form>
   <div id="member" hidden>
+    <input id="newName" maxlength="20" placeholder="New username">
+    <button id="rename">Change username</button>
     <div id="myPhoto"></div>
     <p>Choose your avatar (everyone can see it)</p>
     <div id="choices"></div>
@@ -202,6 +204,19 @@ function photoOf(id) {
       .then(r => r.ok ? r.json() : null).then(url => isPhoto(url) ? url : null).catch(() => null));
   return photos.get(id);
 }
+// The current username of each account, so old comments follow a name change.
+const names = new Map();
+function nameOf(id) {
+  if (!names.has(id)) names.set(id,
+    fetch("https://kasuku-app-bd691-default-rtdb.firebaseio.com/names/" + id + ".json")
+      .then(r => r.ok ? r.json() : null).then(n => typeof n === "string" ? n : null).catch(() => null));
+  return names.get(id);
+}
+async function saveName(name) {
+  const id = auth.currentUser.uid;
+  await set(ref(db, "names/" + id), name);
+  names.set(id, Promise.resolve(name));
+}
 function putPhoto(box, url) {
   const img = document.createElement("img");
   img.src = url;
@@ -247,6 +262,11 @@ function show(snapshot) {
     said.textContent = c.text;
     body.append(who, said);
     row.append(avatar, body);
+    if (c.uid) nameOf(c.uid).then(now => {
+      if (!now) return;
+      who.textContent = now;
+      if (!avatar.querySelector("img")) avatar.textContent = [...now][0].toUpperCase();
+    });
     if (c.uid) photoOf(c.uid).then(url => { if (url) putPhoto(avatar, url); });
     const report = document.createElement("button");
     report.textContent = "Report";
@@ -389,6 +409,7 @@ function showUser() {
   $("who").textContent = member ? "Logged in as " + (user.displayName || user.email)
     : "You can watch without an account. Create one to comment with your username.";
   const named = member && !!user.displayName;
+  if (named) saveName(user.displayName).catch(e => console.log(e));
   $("nick").hidden = named;
   $("nick").required = !named;
   showMyPhoto();
@@ -498,6 +519,19 @@ $("forgot").onclick = async () => {
   catch (err) { explain(err); }
 };
 
+$("rename").onclick = async () => {
+  const name = $("newName").value.trim();
+  if (!name) return say("Type your new username first.");
+  try {
+    await saveName(name);
+    await updateProfile(auth.currentUser, { displayName: name });
+    await auth.currentUser.getIdToken(true);
+    $("newName").value = "";
+    showUser();
+    say("Username changed.");
+  } catch (err) { explain(err); }
+};
+
 $("logout").onclick = async () => { await signOut(auth); say("Logged out."); };
 
 $("remove").onclick = async () => {
@@ -505,6 +539,7 @@ $("remove").onclick = async () => {
   try {
     await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email, $("confirm").value));
     await savePhoto(null);
+    await saveName(null);
     await deleteUser(auth.currentUser);
     $("confirm").value = "";
     say("Account deleted.");
